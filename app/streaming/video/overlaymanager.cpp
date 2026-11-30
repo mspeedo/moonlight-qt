@@ -17,6 +17,10 @@
 #define HAVE_LATENCY_PROBE 1
 #endif
 
+#include <QString>
+
+#include <string.h>
+
 using namespace Overlay;
 
 namespace {

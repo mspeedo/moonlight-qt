@@ -14,6 +14,8 @@
 #include <atomic>
 
 #ifdef Q_OS_DARWIN
+#include <memory>
+
 class MetalVulkanTextureFactory {
 public:
     MetalVulkanTextureFactory(pl_vulkan vulkan);

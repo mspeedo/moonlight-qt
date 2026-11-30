@@ -3,6 +3,8 @@
 #include "streaming/session.h"
 #include "streaming/streampipelinetelemetry.h"
 
+#include <utility>
+
 #ifdef Q_OS_WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>

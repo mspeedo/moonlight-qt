@@ -1,11 +1,16 @@
-#include <Limelight.h>
 #include "ffmpeg.h"
+#include <Limelight.h>
 #include "utils.h"
 #include "streaming/session.h"
 #include "streaming/streampipelinetelemetry.h"
 
 #include <chrono>
 #include <thread>
+
+#include <QMap>
+
+#include <stdio.h>
+#include <string.h>
 
 #include <h264_stream.h>
 

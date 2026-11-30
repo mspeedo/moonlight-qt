@@ -16,9 +16,10 @@ extern "C" {
 #include <libavutil/hwcontext_vulkan.h>
 }
 
-#include <vector>
-#include <utility>
 #include <set>
+#include <string.h>
+#include <utility>
+#include <vector>
 
 #ifndef VK_KHR_video_decode_av1
 #define VK_KHR_VIDEO_DECODE_AV1_EXTENSION_NAME "VK_KHR_video_decode_av1"

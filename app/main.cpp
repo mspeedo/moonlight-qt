@@ -6,15 +6,29 @@
 #include <QQuickStyle>
 #include <QMutex>
 #include <QtDebug>
+#include <QNetworkProxy>
 #include <QNetworkProxyFactory>
-#include <QPalette>
 #include <QFont>
 #include <QCursor>
 #include <QElapsedTimer>
 #include <QTemporaryFile>
 #include <QRegularExpression>
+#include <QAtomicInt>
+#include <QTextStream>
+#include <QThreadPool>
+#include <QRunnable>
+#include <QTime>
+#include <QDateTime>
+#include <QDir>
+#include <QSettings>
+#include <QSurfaceFormat>
+#include <QUrl>
+
+#include <stdio.h>
+#include <stdlib.h>
 
 #ifdef Q_OS_UNIX
+#include <errno.h>
 #include <sys/socket.h>
 #include <signal.h>
 #endif

@@ -5,7 +5,9 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#include <QByteArray>
 #include <QQueue>
+#include <QSet>
 #include <set>
 
 #include "../bandwidth.h"
