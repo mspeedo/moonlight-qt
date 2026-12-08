@@ -1,10 +1,13 @@
 #include "nvpairingmanager.h"
+#include "opensslutils.h"
 #include "utils.h"
 
 #include <QCryptographicHash>
 #include <QDebug>
+#include <QVector>
 
 #include <stdexcept>
+#include <utility>
 
 #ifdef Q_OS_WIN32
 #include <malloc.h>
@@ -24,7 +27,7 @@ NvPairingManager::NvPairingManager(NvComputer* computer) :
     m_Http(computer)
 {
     QByteArray cert = IdentityManager::get()->getCertificate();
-    BIO *bio = BIO_new_mem_buf(cert.data(), -1);
+    BIO* bio = OpenSSLUtils::createBioFromByteArray(cert);
     THROW_BAD_ALLOC_IF_NULL(bio);
 
     m_Cert = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr);
@@ -35,7 +38,7 @@ NvPairingManager::NvPairingManager(NvComputer* computer) :
     }
 
     QByteArray pk = IdentityManager::get()->getPrivateKey();
-    bio = BIO_new_mem_buf(pk.data(), -1);
+    bio = OpenSSLUtils::createBioFromByteArray(pk);
     THROW_BAD_ALLOC_IF_NULL(bio);
 
     m_PrivateKey = PEM_read_bio_PrivateKey(bio, nullptr, nullptr, nullptr);
@@ -119,38 +122,19 @@ NvPairingManager::decrypt(const QByteArray& ciphertext, const QByteArray& key)
 QByteArray
 NvPairingManager::getSignatureFromCert(X509* cert)
 {
-#if (OPENSSL_VERSION_NUMBER < 0x10002000L)
-    ASN1_BIT_STRING *asnSignature = cert->signature;
-#elif (OPENSSL_VERSION_NUMBER < 0x10100000L)
-    ASN1_BIT_STRING *asnSignature;
-    X509_get0_signature(&asnSignature, NULL, cert);
-#else
-    const ASN1_BIT_STRING *asnSignature;
-    X509_get0_signature(&asnSignature, NULL, cert);
-#endif
+    const ASN1_BIT_STRING* asnSignature;
+    X509_get0_signature(&asnSignature, nullptr, cert);
 
     return QByteArray(
-#if (OPENSSL_VERSION_NUMBER < 0x10100000L)
-        reinterpret_cast<const char*>(ASN1_STRING_data(asnSignature)),
-#else
         reinterpret_cast<const char*>(ASN1_STRING_get0_data(asnSignature)),
-#endif
-#if (OPENSSL_VERSION_NUMBER < 0x40100000L)
-        ASN1_STRING_length(asnSignature)
-#else
         ASN1_STRING_get_length(asnSignature)
-#endif
     );
 }
 
 QByteArray
 NvPairingManager::getSignatureFromPemCert(const QByteArray& certificate)
 {
-#if (OPENSSL_VERSION_NUMBER < 0x10100000L)
-    BIO* bio = BIO_new_mem_buf(const_cast<char*>(certificate.data()), -1);
-#else
-    BIO* bio = BIO_new_mem_buf(certificate.data(), -1);
-#endif
+    BIO* bio = OpenSSLUtils::createBioFromByteArray(certificate);
     THROW_BAD_ALLOC_IF_NULL(bio);
 
     X509* cert = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr);
@@ -165,14 +149,35 @@ NvPairingManager::getSignatureFromPemCert(const QByteArray& certificate)
     return signature;
 }
 
+static bool verifySignatureWithDigest(EVP_PKEY* pubKey,
+                                      const EVP_MD* md,
+                                      const QByteArray& data,
+                                      const QByteArray& signature)
+{
+    EVP_MD_CTX* mdctx = EVP_MD_CTX_new();
+    THROW_BAD_ALLOC_IF_NULL(mdctx);
+
+    int result = EVP_DigestVerifyInit(mdctx, nullptr, md, nullptr, pubKey);
+    if (result > 0) {
+        result = EVP_DigestVerify(mdctx,
+                                  reinterpret_cast<const unsigned char*>(signature.data()),
+                                  signature.length(),
+                                  reinterpret_cast<const unsigned char*>(data.data()),
+                                  data.length());
+    }
+
+    EVP_MD_CTX_free(mdctx);
+    return result > 0;
+}
+
 bool
 NvPairingManager::verifySignature(const QByteArray& data, const QByteArray& signature, const QByteArray& serverCertificate)
 {
-#if (OPENSSL_VERSION_NUMBER < 0x10100000L)
-    BIO* bio = BIO_new_mem_buf(const_cast<char*>(serverCertificate.data()), -1);
-#else
-    BIO* bio = BIO_new_mem_buf(serverCertificate.data(), -1);
-#endif
+    if (signature.isEmpty()) {
+        return false;
+    }
+
+    BIO* bio = OpenSSLUtils::createBioFromByteArray(serverCertificate);
     THROW_BAD_ALLOC_IF_NULL(bio);
 
     X509* cert = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr);
@@ -187,52 +192,68 @@ NvPairingManager::verifySignature(const QByteArray& data, const QByteArray& sign
         return false;
     }
 
-#if (OPENSSL_VERSION_NUMBER < 0x10100000L)
-    EVP_MD_CTX* mdctx = EVP_MD_CTX_create();
-#else
-    EVP_MD_CTX* mdctx = EVP_MD_CTX_new();
-#endif
-    THROW_BAD_ALLOC_IF_NULL(mdctx);
+    bool verified = false;
+    const EVP_MD* defaultMd = OpenSSLUtils::getDigestForKey(pubKey);
+    if (defaultMd == nullptr) {
+        verified = verifySignatureWithDigest(pubKey, nullptr, data, signature);
+    }
+    else {
+        QVector<const EVP_MD*> candidates = { defaultMd };
 
-    EVP_DigestVerifyInit(mdctx, nullptr, EVP_sha256(), nullptr, pubKey);
-    EVP_DigestVerifyUpdate(mdctx, data.data(), data.length());
-    int result = EVP_DigestVerifyFinal(mdctx, reinterpret_cast<unsigned char*>(const_cast<char*>(signature.data())), signature.length());
+        const EVP_MD* fallbackMds[] = { EVP_sha256(), EVP_sha384(), EVP_sha512() };
+        for (const EVP_MD* fallbackMd : fallbackMds) {
+            if (!candidates.contains(fallbackMd)) {
+                candidates.append(fallbackMd);
+            }
+        }
+
+        for (const EVP_MD* candidateMd : std::as_const(candidates)) {
+            if (verifySignatureWithDigest(pubKey, candidateMd, data, signature)) {
+                verified = true;
+                break;
+            }
+        }
+    }
 
     EVP_PKEY_free(pubKey);
-#if (OPENSSL_VERSION_NUMBER < 0x10100000L)
-    EVP_MD_CTX_destroy(mdctx);
-#else
-    EVP_MD_CTX_free(mdctx);
-#endif
     X509_free(cert);
 
-    return result > 0;
+    return verified;
 }
 
 QByteArray
 NvPairingManager::signMessage(const QByteArray& message)
 {
-#if (OPENSSL_VERSION_NUMBER < 0x10100000L)
-    EVP_MD_CTX* ctx = EVP_MD_CTX_create();
-#else
     EVP_MD_CTX* ctx = EVP_MD_CTX_new();
-#endif
     THROW_BAD_ALLOC_IF_NULL(ctx);
 
-    EVP_DigestSignInit(ctx, NULL, EVP_sha256(), NULL, m_PrivateKey);
-    EVP_DigestSignUpdate(ctx, reinterpret_cast<unsigned char*>(const_cast<char*>(message.data())), message.length());
+    if (EVP_DigestSignInit(ctx, nullptr, OpenSSLUtils::getDigestForKey(m_PrivateKey), nullptr, m_PrivateKey) <= 0) {
+        EVP_MD_CTX_free(ctx);
+        return QByteArray();
+    }
 
     size_t signatureLength = 0;
-    EVP_DigestSignFinal(ctx, NULL, &signatureLength);
+    if (EVP_DigestSign(ctx,
+                       nullptr,
+                       &signatureLength,
+                       reinterpret_cast<const unsigned char*>(message.data()),
+                       message.length()) <= 0) {
+        EVP_MD_CTX_free(ctx);
+        return QByteArray();
+    }
 
     QByteArray signature((int)signatureLength, 0);
-    EVP_DigestSignFinal(ctx, reinterpret_cast<unsigned char*>(signature.data()), &signatureLength);
+    if (EVP_DigestSign(ctx,
+                       reinterpret_cast<unsigned char*>(signature.data()),
+                       &signatureLength,
+                       reinterpret_cast<const unsigned char*>(message.data()),
+                       message.length()) <= 0) {
+        EVP_MD_CTX_free(ctx);
+        return QByteArray();
+    }
 
-#if (OPENSSL_VERSION_NUMBER < 0x10100000L)
-    EVP_MD_CTX_destroy(ctx);
-#else
+    signature.resize((int)signatureLength);
     EVP_MD_CTX_free(ctx);
-#endif
 
     return signature;
 }
@@ -378,9 +399,16 @@ NvPairingManager::pair(QString appVersion, QString pin, QSslCertificate& serverC
         return PairState::PIN_WRONG;
     }
 
+    QByteArray clientSignature = signMessage(clientSecretData);
+    if (clientSignature.isEmpty()) {
+        qCritical() << "Failed to sign client pairing secret";
+        m_Http.openConnectionToString(m_Http.m_BaseUrlHttp, "unpair", nullptr, REQUEST_TIMEOUT_MS);
+        return PairState::FAILED;
+    }
+
     QByteArray clientPairingSecret;
     clientPairingSecret.append(clientSecretData);
-    clientPairingSecret.append(signMessage(clientSecretData));
+    clientPairingSecret.append(clientSignature);
 
     QString secretRespXml = m_Http.openConnectionToString(m_Http.m_BaseUrlHttp,
                                                           "pair",

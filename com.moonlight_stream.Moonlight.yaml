@@ -185,7 +185,7 @@ modules:
         disable-submodules: true
       - type: git
         url: https://github.com/mspeedo/moonlight-common-c.git
-        commit: 4d7227253d0ce2c0b399e3915f0a943858e59cc6
+        commit: 282fc122d8515d6e2407a2e80435a0d693439f47
         dest: moonlight-common-c/moonlight-common-c
       - type: git
         url: https://github.com/cgutman/qmdnsengine.git

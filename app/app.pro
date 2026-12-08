@@ -222,6 +222,7 @@ HEADERS += \
     backend/nvcomputer.h \
     backend/nvhttp.h \
     backend/nvpairingmanager.h \
+    backend/opensslutils.h \
     backend/remote_sunshine_config.h \
     backend/computermanager.h \
     backend/boxartmanager.h \
